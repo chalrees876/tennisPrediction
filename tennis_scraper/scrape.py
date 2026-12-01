@@ -9,6 +9,7 @@ from typing import Iterable
 import pandas as pd
 import requests
 
+from .elo import add_elo
 from .client import DisallowedByRobots, TennisAbstractClient
 from .frames import build_all_players, build_matches, build_player_matches, build_players
 from .parse import ParseError, parse_player_page, parse_rankings
@@ -77,6 +78,6 @@ def scrape(
 
     players = build_players(scraped)
     player_matches = build_player_matches(scraped)
-    matches = build_matches(player_matches)
+    matches = add_elo(build_matches(player_matches))
     all_players = build_all_players(players, player_matches)
     return TennisData(players, player_matches, matches, all_players)

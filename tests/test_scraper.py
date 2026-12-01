@@ -203,3 +203,40 @@ def test_match_dates_exact_from_charting_id_and_estimated_otherwise():
 
     matches = build_matches(build_player_matches(scraped))
     assert {"match_date", "match_date_estimated"} <= set(matches.columns)
+
+
+def test_elo_is_pre_match_and_tracks_surfaces():
+    from tennis_scraper.elo import add_elo, expected_score, k_factor
+
+    scraped = [{"slug": "AnnA", "bio": {"name": "Ann A"}, "matches": [
+        _row(tourney_date="20240101", round="R32", surface="Hard", result="W",
+             opp_name="Bob B", opp_id=2),
+        _row(tourney_date="20240101", round="R16", surface="Hard", result="W",
+             opp_name="Bob B", opp_id=2),
+        _row(tourney_date="20240201", round="R32", surface="Clay", result="L",
+             opp_name="Bob B", opp_id=2),
+        _row(tourney_date="20240301", round="R32", surface="Clay", result="W",
+             opp_name="Cy C", opp_id=3, score="W/O"),
+        _row(tourney_date="20240401", round="R32", surface="Clay", result="W",
+             opp_name="Cy C", opp_id=3),
+    ]}]
+    m = add_elo(build_matches(build_player_matches(scraped)))
+
+    first, second, clay, walkover, after_wo = (m.iloc[i] for i in range(5))
+    # Everyone starts at 1500 and the first match's own result isn't included.
+    assert first.winner_elo == first.loser_elo == 1500
+    assert first.winner_elo_matches == 0
+
+    gain = k_factor(0) * (1 - expected_score(1500, 1500))
+    assert second.winner_elo == pytest.approx(1500 + gain)
+    assert second.loser_elo == pytest.approx(1500 - gain)
+    assert second.winner_surface_elo == pytest.approx(1500 + gain)
+
+    # First clay match: surface Elo starts fresh, overall Elo carries over.
+    assert clay.winner_name == "Bob B"
+    assert clay.winner_surface_elo == clay.loser_surface_elo == 1500
+    assert clay.loser_elo > 1500 + gain  # Ann won both hard court matches
+
+    # Walkovers don't move ratings.
+    assert after_wo.winner_elo == walkover.winner_elo
+    assert after_wo.winner_elo_matches == walkover.winner_elo_matches

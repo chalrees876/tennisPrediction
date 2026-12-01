@@ -78,6 +78,16 @@ each match was played, so `match_date` is filled in two ways:
 `match_date_estimated` is `True` for the estimated ones. Charted matches are
 mostly tour level, so Challenger and ITF dates are nearly all estimates.
 
+`matches` also has each player's Elo rating going into the match:
+`winner_elo` / `loser_elo` (overall), `winner_surface_elo` /
+`loser_surface_elo` (that surface only) and `winner_elo_matches` /
+`loser_elo_matches` (rated matches played before this one). Everyone starts at
+1500, K = 250 / (matches_played + 5) ** 0.4, and walkovers don't count. The
+ratings never include the match's own result, so they're safe to use as
+features. They're only as good as the match history behind them: an opponent
+who was never scraped is rated only on their matches against scraped players,
+so scrape as many players as you can.
+
 `player_id` / `winner_id` / `loser_id` are Sackmann player ids, the same
 ones used in his `tennis_atp` CSVs, so the frames join cleanly with that data.
 
