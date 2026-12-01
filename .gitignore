@@ -6,5 +6,12 @@ __pycache__/
 .DS_Store
 .idea/
 
-# scraper output and page cache
-data/
+# data and trained models stay out of git; only the empty folders are kept
+/data/*
+!/data/raw/
+!/data/interim/
+!/data/processed/
+/data/*/*
+!/data/*/.gitkeep
+/models/*
+!/models/.gitkeep
