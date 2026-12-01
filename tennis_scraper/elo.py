@@ -42,16 +42,30 @@ def _is_walkover(score) -> bool:
     return isinstance(score, str) and "W/O" in score.upper()
 
 
-def add_elo(matches: pd.DataFrame, start: float = START) -> pd.DataFrame:
-    """Return ``matches`` with pre-match Elo columns added.
+SURFACES = ["Hard", "Clay", "Grass", "Carpet"]
 
-    New columns: ``winner_elo``, ``loser_elo``, ``winner_surface_elo``,
-    ``loser_surface_elo``, ``winner_elo_matches`` and ``loser_elo_matches``
-    (how many rated matches each player had before this one, a rough guide
-    to how settled the rating is).
+MATCH_COLUMNS = ["winner_elo", "loser_elo", "winner_surface_elo", "loser_surface_elo",
+                 "winner_elo_matches", "loser_elo_matches",
+                 "winner_surface_elo_matches", "loser_surface_elo_matches"]
+
+
+def compute_elo(matches: pd.DataFrame, start: float = START) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Run Elo over ``matches`` in playing order.
+
+    Returns ``(matches_with_elo, player_elo)``:
+
+    * ``matches_with_elo``: ``matches`` plus each player's ratings going into
+      the match. ``*_elo_matches`` counts rated matches overall and
+      ``*_surface_elo_matches`` counts them on that match's surface, as a
+      guide to how settled each rating is.
+    * ``player_elo``: one row per player with their latest ratings after
+      every match in the data, overall and for each surface, with match
+      counts. This is what to look up when predicting a match that hasn't
+      been played yet. A surface a player has never played on shows the
+      1500 starting rating and 0 matches.
     """
     if matches.empty:
-        return matches
+        return matches, pd.DataFrame()
 
     df = matches.copy()
     # Tournament start date, then round, keeps every tournament in playing
@@ -66,17 +80,18 @@ def add_elo(matches: pd.DataFrame, start: float = START) -> pd.DataFrame:
     played: dict[str, int] = {}
     surface: dict[tuple[str, str], float] = {}
     surface_played: dict[tuple[str, str], int] = {}
+    info: dict[str, dict] = {}  # latest name, id and match date per player
 
-    cols = {c: [] for c in ["winner_elo", "loser_elo", "winner_surface_elo",
-                            "loser_surface_elo", "winner_elo_matches", "loser_elo_matches"]}
+    cols: dict[str, list] = {c: [] for c in MATCH_COLUMNS}
     index = []
 
+    date_col = "match_date" if "match_date" in df.columns else "tourney_date"
     rows = df.loc[order, ["winner_id", "winner_name", "loser_id", "loser_name",
-                          "surface", "score"]]
-    for idx, w_id, w_name, l_id, l_name, surf, score in zip(
+                          "surface", "score", date_col]]
+    for idx, w_id, w_name, l_id, l_name, surf, score, date in zip(
             rows.index, rows["winner_id"].astype(object), rows["winner_name"],
             rows["loser_id"].astype(object), rows["loser_name"], rows["surface"],
-            rows["score"]):
+            rows["score"], rows[date_col]):
         w = _player_key(w_id, w_name)
         l = _player_key(l_id, l_name)
         surf = surf if pd.notna(surf) else None
@@ -86,19 +101,22 @@ def add_elo(matches: pd.DataFrame, start: float = START) -> pd.DataFrame:
         if surf:
             ws_elo = surface.get((w, surf), start)
             ls_elo = surface.get((l, surf), start)
+            ws_n = surface_played.get((w, surf), 0)
+            ls_n = surface_played.get((l, surf), 0)
         else:
             ws_elo = ls_elo = float("nan")
+            ws_n = ls_n = None
 
         index.append(idx)
-        cols["winner_elo"].append(w_elo)
-        cols["loser_elo"].append(l_elo)
-        cols["winner_surface_elo"].append(ws_elo)
-        cols["loser_surface_elo"].append(ls_elo)
-        cols["winner_elo_matches"].append(w_n)
-        cols["loser_elo_matches"].append(l_n)
+        for col, value in zip(MATCH_COLUMNS, [w_elo, l_elo, ws_elo, ls_elo,
+                                              w_n, l_n, ws_n, ls_n]):
+            cols[col].append(value)
 
         if _is_walkover(score):
             continue
+
+        for key, pid, name in ((w, w_id, w_name), (l, l_id, l_name)):
+            info[key] = {"name": name, "player_id": pid, "last_match_date": date}
 
         exp_w = expected_score(w_elo, l_elo)
         overall[w] = w_elo + k_factor(w_n) * (1 - exp_w)
@@ -106,8 +124,6 @@ def add_elo(matches: pd.DataFrame, start: float = START) -> pd.DataFrame:
         played[w], played[l] = w_n + 1, l_n + 1
 
         if surf:
-            ws_n = surface_played.get((w, surf), 0)
-            ls_n = surface_played.get((l, surf), 0)
             exp_ws = expected_score(ws_elo, ls_elo)
             surface[(w, surf)] = ws_elo + k_factor(ws_n) * (1 - exp_ws)
             surface[(l, surf)] = ls_elo - k_factor(ls_n) * (1 - exp_ws)
@@ -115,6 +131,31 @@ def add_elo(matches: pd.DataFrame, start: float = START) -> pd.DataFrame:
             surface_played[(l, surf)] = ls_n + 1
 
     elo = pd.DataFrame(cols, index=index)
-    for col in ["winner_elo_matches", "loser_elo_matches"]:
-        elo[col] = elo[col].astype("Int64")
-    return df.drop(columns=[c for c in elo.columns if c in df.columns]).join(elo)
+    for col in MATCH_COLUMNS:
+        if col.endswith("_matches"):
+            elo[col] = pd.to_numeric(elo[col]).astype("Int64")
+    with_elo = df.drop(columns=[c for c in elo.columns if c in df.columns]).join(elo)
+
+    records = []
+    for key, meta in info.items():
+        rec = {"name": meta["name"], "player_id": meta["player_id"],
+               "elo": overall[key], "elo_matches": played[key]}
+        for surf in SURFACES:
+            rec[f"{surf.lower()}_elo"] = surface.get((key, surf), start)
+            rec[f"{surf.lower()}_matches"] = surface_played.get((key, surf), 0)
+        rec["last_match_date"] = meta["last_match_date"]
+        records.append(rec)
+    player_elo = pd.DataFrame.from_records(records)
+    player_elo["player_id"] = pd.to_numeric(player_elo["player_id"], errors="coerce").astype("Int64")
+    player_elo = player_elo.sort_values("elo", ascending=False).reset_index(drop=True)
+    return with_elo, player_elo
+
+
+def add_elo(matches: pd.DataFrame, start: float = START) -> pd.DataFrame:
+    """``matches`` with pre-match Elo columns added (see :func:`compute_elo`)."""
+    return compute_elo(matches, start)[0]
+
+
+def current_elo(matches: pd.DataFrame, start: float = START) -> pd.DataFrame:
+    """Latest ratings per player after every match (see :func:`compute_elo`)."""
+    return compute_elo(matches, start)[1]

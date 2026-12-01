@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Iterable
 
 import pandas as pd
 import requests
 
-from .elo import add_elo
+from .elo import compute_elo
 from .client import DisallowedByRobots, TennisAbstractClient
 from .frames import build_all_players, build_matches, build_player_matches, build_players
 from .parse import ParseError, parse_player_page, parse_rankings
@@ -23,6 +23,7 @@ class TennisData:
     player_matches: pd.DataFrame
     matches: pd.DataFrame
     all_players: pd.DataFrame
+    player_elo: pd.DataFrame = field(default_factory=pd.DataFrame)
 
     def frames(self) -> dict[str, pd.DataFrame]:
         return {
@@ -30,6 +31,7 @@ class TennisData:
             "player_matches": self.player_matches,
             "matches": self.matches,
             "all_players": self.all_players,
+            "player_elo": self.player_elo,
         }
 
 
@@ -78,6 +80,6 @@ def scrape(
 
     players = build_players(scraped)
     player_matches = build_player_matches(scraped)
-    matches = add_elo(build_matches(player_matches))
+    matches, player_elo = compute_elo(build_matches(player_matches))
     all_players = build_all_players(players, player_matches)
-    return TennisData(players, player_matches, matches, all_players)
+    return TennisData(players, player_matches, matches, all_players, player_elo)

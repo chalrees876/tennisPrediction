@@ -13,6 +13,7 @@ DATE_COLS = {
     "player_matches": ["tourney_date", "match_date", "opp_dob"],
     "matches": ["tourney_date", "match_date"],
     "all_players": ["dob", "first_seen", "last_seen"],
+    "player_elo": ["last_match_date"],
 }
 
 # Ids that look numeric but must stay text (leading zeros, letters, no NaN floats).
@@ -40,6 +41,9 @@ def load(out_dir: str | Path = "data", fmt: str = "csv") -> TennisData:
     frames = {}
     for name, dates in DATE_COLS.items():
         path = out / f"{name}.{fmt}"
+        if not path.exists() and name == "player_elo":
+            frames[name] = pd.DataFrame()  # output from before this table existed
+            continue
         if fmt == "parquet":
             df = pd.read_parquet(path)
         else:

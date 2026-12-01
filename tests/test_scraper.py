@@ -240,3 +240,33 @@ def test_elo_is_pre_match_and_tracks_surfaces():
     # Walkovers don't move ratings.
     assert after_wo.winner_elo == walkover.winner_elo
     assert after_wo.winner_elo_matches == walkover.winner_elo_matches
+
+
+def test_player_elo_table_matches_next_pre_match_rating():
+    from tennis_scraper.elo import compute_elo
+
+    def scraped(extra=()):
+        rows = [
+            _row(tourney_date="20240101", round="R32", surface="Hard", result="W",
+                 opp_name="Bob B", opp_id=2),
+            _row(tourney_date="20240201", round="R32", surface="Clay", result="L",
+                 opp_name="Bob B", opp_id=2),
+            _row(tourney_date="20240301", round="R32", surface="Hard", result="W",
+                 opp_name="Cy C", opp_id=3),
+        ]
+        return [{"slug": "AnnA", "bio": {"name": "Ann A"}, "matches": rows + list(extra)}]
+
+    matches, table = compute_elo(build_matches(build_player_matches(scraped())))
+    assert list(matches.winner_surface_elo_matches) == [0, 0, 1]
+    ann = table.set_index("name").loc["Ann A"]
+    assert (ann.elo_matches, ann.hard_matches, ann.clay_matches, ann.grass_matches) == (3, 2, 1, 0)
+    assert ann.grass_elo == 1500
+
+    # The table must equal what the next match would see going in.
+    nxt = _row(tourney_date="20240401", round="R32", surface="Clay", result="W",
+               opp_name="Bob B", opp_id=2)
+    m2, _ = compute_elo(build_matches(build_player_matches(scraped([nxt]))))
+    last = m2.iloc[-1]
+    assert last.winner_elo == pytest.approx(ann.elo)
+    assert last.winner_surface_elo == pytest.approx(ann.clay_elo)
+    assert last.winner_surface_elo_matches == ann.clay_matches
