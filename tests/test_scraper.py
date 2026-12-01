@@ -1,0 +1,142 @@
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from tennis_scraper import TennisAbstractClient, load, parse_player_page, parse_rankings, save, scrape
+from tennis_scraper.client import DisallowedByRobots
+from tennis_scraper.frames import build_matches, build_player_matches, build_players
+from tennis_scraper.parse import MATCH_COLUMNS, ParseError
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def fixture(name: str) -> str:
+    return (FIXTURES / name).read_text()
+
+
+def test_parse_rankings():
+    players = parse_rankings(fixture("rankings.html"))
+    assert [p["rank"] for p in players] == [1, 2, 3]
+    assert players[1] == {"rank": 2, "name": "Jannik Sinner", "slug": "JannikSinner",
+                          "country": "ITA", "dob": "2001-08-16"}
+
+
+def test_parse_player_page_bio_takes_first_definition():
+    bio, matches = parse_player_page(fixture("player_sinner.html"))
+    assert bio["name"] == "Jannik Sinner"
+    assert bio["country"] == "ITA"  # not the later `var country = ''` in a function
+    assert bio["height_cm"] == 191
+    assert bio["atp_id"] == "S0AG"
+    assert len(matches) == 3
+
+
+def test_parse_player_page_columns():
+    _, matches = parse_player_page(fixture("player_sinner.html"))
+    final = matches[0]
+    assert set(MATCH_COLUMNS) <= set(final)
+    assert final["tourney_name"] == "Wimbledon"
+    assert final["round"] == "F"
+    assert final["result"] == "W"
+    assert final["opp_name"] == "Alexander Zverev"
+    assert final["opp_id"] == "100644"
+    assert final["match_id"] == "2026-540-603"
+
+
+def test_parse_player_page_rejects_other_pages():
+    with pytest.raises(ParseError):
+        parse_player_page("<html>nothing here</html>")
+
+
+def test_short_rows_are_padded():
+    page = ("var fullname = 'A B';\nvar matchmx = [[\"20200101\", \"X\", \"Hard\", \"A\", \"W\"]];")
+    _, matches = parse_player_page(page)
+    assert matches[0]["opp_id"] == ""
+
+
+def _row(**kw):
+    row = {c: "" for c in MATCH_COLUMNS}
+    row.update(tourney_date="20250101", tourney_name="Test Open", surface="Hard",
+               tourney_level="A", best_of="3", score="6-4 6-4")
+    row.update({k: str(v) for k, v in kw.items()})
+    return row
+
+
+def _two_player_scrape():
+    # The same final scraped from both players' pages, plus one other match.
+    return [
+        {"slug": "AnnA", "bio": {"name": "Ann A", "careerjs": 0},
+         "matches": [_row(round="F", result="W", opp_name="Bob B", opp_id=2, ace=5, opp_ace=3),
+                     _row(round="SF", result="W", opp_name="Cy C", opp_id=3)]},
+        {"slug": "BobB", "bio": {"name": "Bob B", "careerjs": 0},
+         "matches": [_row(round="F", result="L", opp_name="Ann A", opp_id=1, ace=3, opp_ace=5)]},
+    ]
+
+
+def test_build_frames_dedupes_and_fills_ids():
+    scraped = _two_player_scrape()
+    pm = build_player_matches(scraped)
+    assert len(pm) == 3
+    assert pm.loc[pm.player_name == "Ann A", "player_id"].iloc[0] == 1
+    assert pm.loc[pm.player_name == "Bob B", "player_id"].iloc[0] == 2
+
+    matches = build_matches(pm)
+    assert len(matches) == 2
+    final = matches[matches["round"] == "F"].iloc[0]
+    assert (final.winner_name, final.loser_name) == ("Ann A", "Bob B")
+    assert (final.winner_id, final.loser_id) == (1, 2)
+    assert (final.w_ace, final.l_ace) == (5, 3)
+    # Rounds sort in playing order.
+    assert list(matches["round"]) == ["SF", "F"]
+
+
+def test_unplayed_matches_kept_per_player_but_not_in_matches():
+    scraped = [{"slug": "AnnA", "bio": {"name": "Ann A"},
+                "matches": [_row(round="R32", result="", opp_name="Bob B")]}]
+    pm = build_player_matches(scraped)
+    assert len(pm) == 1 and pd.isna(pm.result.iloc[0])
+    assert build_matches(pm).empty
+
+
+def test_players_flags_incomplete_career():
+    df = build_players([{"slug": "X", "bio": {"name": "X", "careerjs": 1}}])
+    assert not df.career_complete.iloc[0]
+
+
+class FakeClient(TennisAbstractClient):
+    def __init__(self, pages):
+        super().__init__(cache_dir=None, delay=0)
+        self.pages = pages
+
+    def get(self, url, refresh=False):
+        return self.pages[url]
+
+
+def test_scrape_end_to_end_and_round_trip(tmp_path):
+    client = FakeClient({
+        TennisAbstractClient.rankings_url(): fixture("rankings.html"),
+        TennisAbstractClient.player_url("JannikSinner"): fixture("player_sinner.html"),
+    })
+    data = scrape(client, min_rank=2, max_rank=2)
+    assert list(data.players.slug) == ["JannikSinner"]
+    assert data.players.ranking_list_rank.iloc[0] == 2
+    assert len(data.player_matches) == 3
+    assert len(data.matches) == 3
+    assert data.all_players.scraped.sum() == 1
+
+    save(data, tmp_path)
+    back = load(tmp_path)
+    assert len(back.matches) == 3
+    assert back.matches.tourney_date.dtype.kind == "M"
+    assert back.players.atp_id.iloc[0] == "S0AG"
+
+
+def test_client_respects_robots(monkeypatch):
+    client = TennisAbstractClient(cache_dir=None, delay=0)
+    import urllib.robotparser
+    rp = urllib.robotparser.RobotFileParser()
+    rp.parse(["User-agent: *", "Disallow: /jsmatches/"])
+    client._robots = rp
+    with pytest.raises(DisallowedByRobots):
+        client.get("https://www.tennisabstract.com/jsmatches/JannikSinnerCareer.js")
+    assert client.allowed(TennisAbstractClient.player_url("JannikSinner"))
