@@ -180,3 +180,26 @@ def test_client_backs_off_on_429(monkeypatch):
     assert c.get(TennisAbstractClient.player_url("X")) == "page"
     assert c.delay == 3  # slowed down for the rest of the run
     assert 20 in sleeps  # honoured Retry-After
+
+
+def test_match_dates_exact_from_charting_id_and_estimated_otherwise():
+    scraped = [{"slug": "AnnA", "bio": {"name": "Ann A"}, "matches": [
+        _row(tourney_date="20250630", tourney_level="G", round="F", result="W", opp_name="Bob B",
+             charting_id="20250713-M-Wimbledon-F-Ann_A-Bob_B"),
+        _row(tourney_date="20240701", tourney_level="G", round="F", result="W", opp_name="Cy C"),
+        _row(tourney_date="20240101", tourney_level="A", round="R32", result="W", opp_name="Di D"),
+        _row(tourney_date="20240101", tourney_level="A", round="SF", result="W", opp_name="Ed E",
+             charting_id="garbage"),
+    ]}]
+    pm = build_player_matches(scraped).set_index("opp_name")
+    assert pm.loc["Bob B", "match_date"] == pd.Timestamp("2025-07-13")
+    assert not pm.loc["Bob B", "match_date_estimated"]
+    # Learned from the charted Grand Slam final: 13 days after the start.
+    assert pm.loc["Cy C", "match_date"] == pd.Timestamp("2024-07-14")
+    assert pm.loc["Cy C", "match_date_estimated"]
+    # Nothing learned for these rounds, so they fall back to the start date.
+    assert pm.loc["Di D", "match_date"] == pd.Timestamp("2024-01-01")
+    assert pm.loc["Ed E", "match_date_estimated"]
+
+    matches = build_matches(build_player_matches(scraped))
+    assert {"match_date", "match_date_estimated"} <= set(matches.columns)

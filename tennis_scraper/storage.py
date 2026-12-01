@@ -10,8 +10,8 @@ from .scrape import TennisData
 
 DATE_COLS = {
     "players": ["dob", "peak_rank_first", "peak_rank_last"],
-    "player_matches": ["tourney_date", "opp_dob"],
-    "matches": ["tourney_date"],
+    "player_matches": ["tourney_date", "match_date", "opp_dob"],
+    "matches": ["tourney_date", "match_date"],
     "all_players": ["dob", "first_seen", "last_seen"],
 }
 

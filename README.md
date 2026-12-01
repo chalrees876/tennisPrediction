@@ -67,6 +67,17 @@ data = load("data")
 | `matches` | match | Winner/loser layout with Sackmann's column names (`w_ace`, `l_1stWon`, `w_bpFaced`, ...). Duplicates from both players' pages are merged, keeping the copy with the most stats. Unplayed matches are left out. |
 | `all_players` | player seen anywhere | Scraped players plus every opponent they've faced, with id, country, hand, birth date, height and first/last match dates. |
 
+`tourney_date` is the tournament's start date. The site doesn't record the day
+each match was played, so `match_date` is filled in two ways:
+
+* exact, for matches in the Match Charting Project, whose `charting_id` starts
+  with the real date (`20260712-M-Wimbledon-F-...`)
+* estimated for everything else: tournament start plus the typical number of
+  days to reach that round at that level, learned from the charted matches
+
+`match_date_estimated` is `True` for the estimated ones. Charted matches are
+mostly tour level, so Challenger and ITF dates are nearly all estimates.
+
 `player_id` / `winner_id` / `loser_id` are Sackmann player ids, the same
 ones used in his `tennis_atp` CSVs, so the frames join cleanly with that data.
 

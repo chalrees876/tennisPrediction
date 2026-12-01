@@ -139,8 +139,42 @@ def build_player_matches(scraped: Iterable[dict[str, Any]]) -> pd.DataFrame:
     id_map = infer_player_ids(df)
     df.insert(2, "player_id", _to_int(df["player_name"].map(id_map)))
     df["opp_id"] = _to_int(df["opp_id"].fillna(df["opp_name"].map(id_map)))
+    df = add_match_dates(df)
     return df.sort_values(["player_name", "tourney_date", "round_num", "match_num"],
                           na_position="last").reset_index(drop=True)
+
+
+def add_match_dates(df: pd.DataFrame) -> pd.DataFrame:
+    """Add ``match_date`` and ``match_date_estimated`` after ``tourney_date``.
+
+    The site only gives the tournament start date. Matches in the Match
+    Charting Project have the real day as the first 8 characters of
+    ``charting_id``. Every other match gets tournament start plus the median
+    number of days to that round at that level, learned from the charted
+    matches in the same data (falling back to the round alone, then 0).
+    """
+    exact = _to_date(df["charting_id"].astype("string").str[:8])
+    offset = (exact - df["tourney_date"]).dt.days
+    exact = exact.where(offset.between(-7, 28))  # ignore ids with a bad date
+
+    level = df["tourney_level"].astype("string").fillna("")
+    rnd = df["round"].astype("string").fillna("")
+    known = pd.DataFrame({"level": level, "round": rnd, "offset": offset})[exact.notna()]
+    by_level_round = known.groupby(["level", "round"])["offset"].median()
+    by_level_round.index = [f"{lv}|{r}" for lv, r in by_level_round.index]
+    by_round = known.groupby("round")["offset"].median()
+
+    days = ((level + "|" + rnd).map(by_level_round)
+            .fillna(rnd.map(by_round))
+            .fillna(0)
+            .astype(float).round())
+    estimate = df["tourney_date"] + pd.to_timedelta(days, unit="D")
+
+    out = df.copy()
+    pos = out.columns.get_loc("tourney_date") + 1
+    out.insert(pos, "match_date", exact.fillna(estimate))
+    out.insert(pos + 1, "match_date_estimated", exact.isna() & out["match_date"].notna())
+    return out
 
 
 def infer_player_ids(player_matches: pd.DataFrame) -> dict[str, int]:
@@ -174,6 +208,8 @@ def build_matches(player_matches: pd.DataFrame) -> pd.DataFrame:
     }
     out = pd.DataFrame({
         "tourney_date": pm["tourney_date"],
+        "match_date": pm["match_date"],
+        "match_date_estimated": pm["match_date_estimated"],
         "tourney_name": pm["tourney_name"],
         "surface": pm["surface"],
         "tourney_level": pm["tourney_level"],
