@@ -140,3 +140,43 @@ def test_client_respects_robots(monkeypatch):
     with pytest.raises(DisallowedByRobots):
         client.get("https://www.tennisabstract.com/jsmatches/JannikSinnerCareer.js")
     assert client.allowed(TennisAbstractClient.player_url("JannikSinner"))
+
+
+def test_fractional_values_in_int_columns_do_not_crash():
+    scraped = [{"slug": "AnnA", "bio": {"name": "Ann A", "height_cm": "185.5"},
+                "matches": [_row(round="F", result="W", opp_name="Bob B", opp_height="185.5",
+                                 minutes="90"),
+                            _row(round="SF", result="W", opp_name="Cy C", opp_height="",
+                                 minutes="")]}]
+    pm = build_player_matches(scraped)
+    assert pm.opp_height.dtype == "float64"  # kept as float because of the .5
+    assert pm.minutes.dtype == "Int64"
+    build_players(scraped)
+    build_matches(pm)
+
+
+class _Resp:
+    def __init__(self, status, text="ok", headers=None):
+        self.status_code, self.text, self.headers = status, text, headers or {}
+        self.encoding = "utf-8"
+
+    def raise_for_status(self):
+        pass
+
+
+def test_client_backs_off_on_429(monkeypatch):
+    import urllib.robotparser
+    from tennis_scraper import client as client_mod
+
+    sleeps = []
+    monkeypatch.setattr(client_mod.time, "sleep", lambda s: sleeps.append(s))
+    c = TennisAbstractClient(cache_dir=None, delay=2)
+    rp = urllib.robotparser.RobotFileParser()
+    rp.parse([])
+    c._robots = rp
+    responses = iter([_Resp(429, headers={"Retry-After": "20"}), _Resp(200, "page")])
+    monkeypatch.setattr(c.session, "get", lambda url, timeout: next(responses))
+
+    assert c.get(TennisAbstractClient.player_url("X")) == "page"
+    assert c.delay == 3  # slowed down for the rest of the run
+    assert 20 in sleeps  # honoured Retry-After

@@ -21,8 +21,8 @@ Scrape the top 100 and write CSVs to `data/`:
 python -m tennis_scraper --max-rank 100
 ```
 
-Scrape every ranked player (around 2,300 pages, a little under two hours at
-the default 3 second delay):
+Scrape every ranked player (around 2,300 pages, about three and a half hours
+at the default 5 second delay):
 
 ```bash
 python -m tennis_scraper
@@ -38,6 +38,9 @@ python -m tennis_scraper --player JannikSinner --player CarlosAlcaraz
 Other options: `--min-rank`, `--out DIR`, `--format parquet` (needs
 `pyarrow`), `--delay SECONDS`, `--refresh` (re-download cached pages) and
 `--no-cache`.
+
+If the site rate limits you (HTTP 429), the scraper waits as long as the site
+asks and raises its delay by 50% for the rest of the run, up to 30 seconds.
 
 Raw pages are cached gzipped in `data/raw/`, so if a run stops partway, run
 the same command again and it'll skip straight past the players it already

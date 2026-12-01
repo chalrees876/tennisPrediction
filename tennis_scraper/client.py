@@ -31,14 +31,16 @@ class TennisAbstractClient:
     def __init__(
         self,
         cache_dir: str | Path | None = "data/raw",
-        delay: float = 3.0,
-        max_retries: int = 4,
+        delay: float = 5.0,
+        max_retries: int = 6,
+        max_delay: float = 30.0,
         timeout: float = 30.0,
         user_agent: str = DEFAULT_USER_AGENT,
     ) -> None:
         self.cache_dir = Path(cache_dir) if cache_dir else None
         self.delay = delay
         self.max_retries = max_retries
+        self.max_delay = max_delay
         self.timeout = timeout
         self.user_agent = user_agent
         self.session = requests.Session()
@@ -98,7 +100,17 @@ class TennisAbstractClient:
                 resp = self.session.get(url, timeout=self.timeout)
                 if resp.status_code == 404:
                     resp.raise_for_status()
-                if resp.status_code in (429, 500, 502, 503, 504):
+                if resp.status_code == 429:
+                    # Rate limited: slow down for the rest of the run and wait
+                    # as long as the server asks before trying again.
+                    self.delay = min(self.delay * 1.5, self.max_delay)
+                    wait = max(self._retry_after(resp), self.delay * 2 ** attempt)
+                    log.warning("Rate limited (HTTP 429), waiting %.0fs; delay between "
+                                "requests is now %.1fs", wait, self.delay)
+                    last_error = requests.HTTPError("HTTP 429", response=resp)
+                    time.sleep(wait)
+                    continue
+                if resp.status_code in (500, 502, 503, 504):
                     raise requests.HTTPError(f"HTTP {resp.status_code}", response=resp)
                 resp.raise_for_status()
                 resp.encoding = resp.encoding or "utf-8"
@@ -118,6 +130,13 @@ class TennisAbstractClient:
                         last_error, attempt, self.max_retries, backoff)
             time.sleep(backoff)
         raise RuntimeError(f"Giving up on {url}: {last_error}")
+
+    @staticmethod
+    def _retry_after(resp: requests.Response) -> float:
+        try:
+            return float(resp.headers.get("Retry-After", 0))
+        except ValueError:
+            return 0.0
 
     # URLs -----------------------------------------------------------------
 

@@ -42,7 +42,18 @@ ROUND_ORDER = ["Q1", "Q2", "Q3", "Q4", "RR", "R128", "R64", "R32", "R16",
 
 
 def _to_int(series: pd.Series) -> pd.Series:
-    return pd.to_numeric(series.replace("", pd.NA), errors="coerce").astype("Int64")
+    """Convert to nullable Int64, keeping floats if any value has a fraction.
+
+    The site occasionally has values like "185.5" in whole-number columns;
+    older pandas versions refuse to cast those to Int64.
+    """
+    if series.dtype == object or pd.api.types.is_string_dtype(series):
+        series = series.replace("", pd.NA)
+    num = pd.to_numeric(series, errors="coerce").astype("float64")
+    present = num.dropna()
+    if (present % 1 != 0).any():
+        return num
+    return num.astype("Int64")
 
 
 def _to_date(series: pd.Series) -> pd.Series:
@@ -96,7 +107,7 @@ def build_players(scraped: Iterable[dict[str, Any]]) -> pd.DataFrame:
     df = _blank_to_na(df)
     for col in ["height_cm", "ranking_list_rank", "current_rank", "peak_rank",
                 "elo_rating", "elo_rank", "active", "n_matches"]:
-        df[col] = pd.to_numeric(df[col], errors="coerce").astype("Int64")
+        df[col] = _to_int(df[col])
     for col in ["dob", "peak_rank_first", "peak_rank_last"]:
         df[col] = _to_date(df[col].astype("string"))
     for col in ["atp_id", "itf_id", "dc_id", "wiki_id"]:
@@ -126,8 +137,8 @@ def build_player_matches(scraped: Iterable[dict[str, Any]]) -> pd.DataFrame:
     df["result"] = df["result"].where(df["result"].isin(["W", "L"]))
 
     id_map = infer_player_ids(df)
-    df.insert(2, "player_id", df["player_name"].map(id_map).astype("Int64"))
-    df["opp_id"] = df["opp_id"].fillna(df["opp_name"].map(id_map)).astype("Int64")
+    df.insert(2, "player_id", _to_int(df["player_name"].map(id_map)))
+    df["opp_id"] = _to_int(df["opp_id"].fillna(df["opp_name"].map(id_map)))
     return df.sort_values(["player_name", "tourney_date", "round_num", "match_num"],
                           na_position="last").reset_index(drop=True)
 
@@ -240,8 +251,8 @@ def build_all_players(players: pd.DataFrame, player_matches: pd.DataFrame) -> pd
         seen = seen[~seen["name"].isin(own["name"])]
         seen = pd.concat([own, seen], ignore_index=True)
 
-    seen["player_id"] = pd.to_numeric(seen["player_id"], errors="coerce").astype("Int64")
-    seen["height_cm"] = pd.to_numeric(seen["height_cm"], errors="coerce").astype("Int64")
+    seen["player_id"] = _to_int(seen["player_id"])
+    seen["height_cm"] = _to_int(seen["height_cm"])
     cols = ["name", "player_id", "slug", "scraped", "country", "hand", "backhand",
             "dob", "height_cm", "first_seen", "last_seen", "matches_seen"]
     return seen[cols].sort_values("name").reset_index(drop=True)

@@ -23,8 +23,8 @@ def main(argv: list[str] | None = None) -> None:
                         help="scrape only this player, e.g. JannikSinner (repeatable)")
     parser.add_argument("--out", default="data", help="output folder (default data/)")
     parser.add_argument("--format", choices=["csv", "parquet"], default="csv")
-    parser.add_argument("--delay", type=float, default=3.0,
-                        help="seconds between requests (default 3)")
+    parser.add_argument("--delay", type=float, default=5.0,
+                        help="seconds between requests (default 5; raised automatically if rate limited)")
     parser.add_argument("--refresh", action="store_true",
                         help="re-download player pages already in the cache")
     parser.add_argument("--no-cache", action="store_true", help="don't cache raw pages")
