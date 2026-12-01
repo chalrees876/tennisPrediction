@@ -1,4 +1,4 @@
-pandas>=2.1
+pandas>=2.0
 requests>=2.31
 pytest>=8.0
 # optional, only for --format parquet
